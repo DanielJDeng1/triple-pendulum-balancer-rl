@@ -71,7 +71,7 @@ Evaluation summary
 mean length:      725.4
 ```
 
-## Key Configuration Options
+## Configuration Options
 
 | Flag | Default | What it does |
 |---|---|---|
