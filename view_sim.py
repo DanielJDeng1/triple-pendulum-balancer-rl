@@ -1,7 +1,6 @@
 """
 view_sim.py
-Interactive viewer for Gymnasium MuJoCo environments.
-Runs random actions or loads model weights for visual evaluation.
+interactive viewer for gymnasium mujoco environments with random or checkpoint policy execution.
 """
 
 from __future__ import annotations
@@ -15,6 +14,7 @@ import torch
 
 from agent import ActorCritic
 from env_utils import make_render_env, colorize_geoms, normalize_obs
+import lqr_controller
 
 
 def run_random(env_id: str, episodes: int):
@@ -36,8 +36,9 @@ def run_random(env_id: str, episodes: int):
 def run_checkpoint(env_id: str, checkpoint_path: str, episodes: int, deterministic: bool):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     ckpt = torch.load(checkpoint_path, map_location=device, weights_only=False)
+    env_kwargs = ckpt.get("env_kwargs", {}) or {}
 
-    env = make_render_env(ckpt.get("env_id", env_id), render_mode="human")
+    env = make_render_env(ckpt.get("env_id", env_id), render_mode="human", env_kwargs=env_kwargs)
     colorize_geoms(env)
     agent = ActorCritic(ckpt["obs_dim"], ckpt["act_dim"], ckpt["hidden_size"]).to(device)
     agent.load_state_dict(ckpt["model_state_dict"])
@@ -58,11 +59,14 @@ def run_checkpoint(env_id: str, checkpoint_path: str, episodes: int, determinist
             obs_t = torch.as_tensor(obs, dtype=torch.float32, device=device).unsqueeze(0)
             with torch.no_grad():
                 if deterministic:
-                    # Deterministic policy pass skips action distribution noise
-                    action = agent.actor_mean(obs_t)
+                    # use mean action output directly without distribution noise
+                    residual = agent.actor_mean(obs_t)
                 else:
-                    action, _, _, _ = agent.get_action_and_value(obs_t)
-            action = torch.clamp(action, act_low, act_high).squeeze(0).cpu().numpy()
+                    residual, _, _, _ = agent.get_action_and_value(obs_t)
+            combined = lqr_controller.combine_from_checkpoint(
+                ckpt, raw_obs[None, :], residual.cpu().numpy()
+            )
+            action = np.clip(combined, act_low.cpu().numpy(), act_high.cpu().numpy())[0]
             raw_obs, reward, terminated, truncated, _ = env.step(action)
             total_reward += reward
             done = terminated or truncated
@@ -73,12 +77,12 @@ def run_checkpoint(env_id: str, checkpoint_path: str, episodes: int, determinist
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--env-id", type=str, default="InvertedDoublePendulum-v5")
+    parser.add_argument("--env-id", type=str, default="InvertedTriplePendulum-v0")
     parser.add_argument("--checkpoint", type=str, default=None,
-                        help="Path to a checkpoint file. Omit to run random policy.")
+                        help="path to model checkpoint file; uses random actions if omitted.")
     parser.add_argument("--episodes", type=int, default=5)
     parser.add_argument("--stochastic", action="store_true",
-                        help="Sample actions from policy distribution instead of using policy mean.")
+                        help="sample actions from policy distribution rather than using policy mean.")
     args = parser.parse_args()
 
     if args.checkpoint is None:

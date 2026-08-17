@@ -1,8 +1,4 @@
-"""
-evaluate.py
-Batch evaluation harness for saved model checkpoints.
-Runs deterministic or stochastic evaluation rollouts and logs return statistics or CSVs.
-"""
+"""evaluation harness for running batch model rollouts and logging returns"""
 
 from __future__ import annotations
 
@@ -17,6 +13,7 @@ import torch
 
 from agent import ActorCritic
 from env_utils import make_render_env, colorize_geoms, normalize_obs
+import lqr_controller
 
 
 def evaluate(
@@ -29,15 +26,16 @@ def evaluate(
 ):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     ckpt = torch.load(checkpoint_path, map_location=device, weights_only=False)
-    env_id = ckpt.get("env_id", "InvertedDoublePendulum-v5")
+    env_id = ckpt.get("env_id", "InvertedTriplePendulum-v0")
+    env_kwargs = ckpt.get("env_kwargs", {}) or {}
 
     if ckpt.get("obs_rms_mean") is None:
         print("[warn] checkpoint has no saved observation normalization stats. Running with raw observations.")
 
     if render:
-        env = make_render_env(env_id, render_mode="human")
+        env = make_render_env(env_id, render_mode="human", env_kwargs=env_kwargs)
     else:
-        env = gym.make(env_id)
+        env = gym.make(env_id, **env_kwargs)
 
     agent = ActorCritic(ckpt["obs_dim"], ckpt["act_dim"], ckpt["hidden_size"]).to(device)
     agent.load_state_dict(ckpt["model_state_dict"])
@@ -62,15 +60,18 @@ def evaluate(
                 obs_t = torch.as_tensor(obs, dtype=torch.float32, device=device).unsqueeze(0)
                 with torch.no_grad():
                     if deterministic:
-                        action = agent.actor_mean(obs_t)
+                        residual = agent.actor_mean(obs_t)
                     else:
-                        action, _, _, _ = agent.get_action_and_value(obs_t)
-                action = torch.clamp(action, act_low, act_high).squeeze(0).cpu().numpy()
+                        residual, _, _, _ = agent.get_action_and_value(obs_t)
+                combined = lqr_controller.combine_from_checkpoint(
+                    ckpt, raw_obs[None, :], residual.cpu().numpy()
+                )
+                action = np.clip(combined, act_low.cpu().numpy(), act_high.cpu().numpy())[0]
                 raw_obs, reward, terminated, truncated, _ = env.step(action)
                 total_reward += reward
                 steps += 1
                 
-                # truncate manually if max_steps cap reached
+                # cap episode length if max_steps reached
                 done = terminated or truncated or (steps >= max_steps)
 
                 if render:
@@ -104,12 +105,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--checkpoint", type=str, required=True)
     parser.add_argument("--episodes", type=int, default=20)
-    parser.add_argument("--max-steps", type=int, default=1000, help="Max steps per episode before truncating.")
+    parser.add_argument("--max-steps", type=int, default=1000, help="max steps per episode before truncating")
     parser.add_argument("--render", action="store_true")
     parser.add_argument("--stochastic", action="store_true",
-                        help="Sample actions from distribution rather than taking policy mean.")
+                        help="sample actions from distribution rather than taking policy mean")
     parser.add_argument("--csv-out", type=str, default=None,
-                        help="Optional output path for per-episode CSV exports.")
+                        help="optional output path for per-episode csv exports")
     args = parser.parse_args()
 
     evaluate(

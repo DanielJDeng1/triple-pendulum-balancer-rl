@@ -1,9 +1,4 @@
-"""
-agent.py
-
-Actor-critic network architecture for continuous action space PPO.
-Uses isolated networks for policy and value heads to prevent gradient interference.
-"""
+"""Separate actor/critic networks for continuous PPO to avoid gradient interference."""
 
 from __future__ import annotations
 
@@ -14,22 +9,14 @@ from torch.distributions import Normal
 
 
 def layer_init(layer: nn.Linear, std: float = np.sqrt(2), bias_const: float = 0.0) -> nn.Linear:
-    """Applies orthogonal initialization and constant bias scaling."""
+    # standard orthogonal init for policy value linear layers
     nn.init.orthogonal_(layer.weight, std)
     nn.init.constant_(layer.bias, bias_const)
     return layer
 
 
 class ActorCritic(nn.Module):
-    """
-    Decoupled actor and critic MLPs for continuous control.
-
-    Args:
-        obs_dim: Dimensionality of flattened observation space.
-        act_dim: Dimensionality of action space.
-        hidden_size: Hidden layer width.
-    """
-
+    # decoupled policy mean and value networks
     def __init__(self, obs_dim: int, act_dim: int, hidden_size: int = 128):
         super().__init__()
 
@@ -49,7 +36,8 @@ class ActorCritic(nn.Module):
             layer_init(nn.Linear(hidden_size, act_dim), std=0.01),
         )
 
-        # learnable state independent log std initialized to 0.0 for initial std=1.0 exploration
+        # state-independent action variance
+        # starts at std 1 for exploration
         self.actor_log_std = nn.Parameter(torch.zeros(1, act_dim))
 
     def get_value(self, obs: torch.Tensor) -> torch.Tensor:
@@ -60,10 +48,7 @@ class ActorCritic(nn.Module):
         obs: torch.Tensor,
         action: torch.Tensor | None = None,
     ):
-        """
-        Samples new actions during rollouts or evaluates log probability and entropy 
-        of existing action tensors during PPO policy gradient updates.
-        """
+        # handles rollout action sampling and minibatch evaluation during PPO update
         mean = self.actor_mean(obs)
         log_std = self.actor_log_std.expand_as(mean)
         std = torch.exp(log_std)

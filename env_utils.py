@@ -1,8 +1,4 @@
-"""
-env_utils.py
-Environment initialization and checkpoint helpers shared across evaluation scripts.
-Overrides default MuJoCo camera parameters to keep the full mechanism in frame.
-"""
+"""Environment initialization and checkpoint helpers shared across evaluation scripts."""
 
 from __future__ import annotations
 
@@ -14,11 +10,19 @@ import numpy as np
 import torch
 
 from agent import ActorCritic
+from inverted_triple_pendulum_env import InvertedTriplePendulumEnv
+
+if "InvertedTriplePendulum-v0" not in gym.envs.registry:
+    gym.register(
+        id="InvertedTriplePendulum-v0",
+        entry_point=InvertedTriplePendulumEnv,
+        max_episode_steps=1000,
+    )
 
 CAMERA_CONFIG = {
     "trackbodyid": 0,
-    "distance": 6.5,
-    "lookat": np.array([0.0, 0.0, 1.0]),
+    "distance": 7.5,
+    "lookat": np.array([0.0, 0.0, 1.3]),
     "elevation": -15.0,
     "azimuth": 90.0,
 }
@@ -33,14 +37,14 @@ COLORS = [
 ]
 
 
-def make_render_env(env_id: str, render_mode: str = "human") -> gym.Env:
-    return gym.make(env_id, render_mode=render_mode, default_camera_config=CAMERA_CONFIG)
+def make_render_env(env_id: str, render_mode: str = "human", env_kwargs: dict | None = None) -> gym.Env:
+    env_kwargs = env_kwargs or {}
+    return gym.make(
+        env_id, render_mode=render_mode, default_camera_config=CAMERA_CONFIG, **env_kwargs
+    )
 
 
 def colorize_geoms(env: gym.Env) -> None:
-    """
-    Applies contrasting RGBA colors to environment geometries for playback visibility.
-    """
     try:
         model = env.unwrapped.model
         for i in range(model.ngeom):
@@ -61,9 +65,7 @@ def build_agent(ckpt: dict, device: torch.device) -> ActorCritic:
 
 
 def normalize_obs(obs: np.ndarray, ckpt: dict) -> np.ndarray:
-    """
-    Normalizes observation vector using saved RunningMeanStd parameters from training.
-    """
+    # normalize using running mean/var cached during training
     mean = ckpt.get("obs_rms_mean")
     var = ckpt.get("obs_rms_var")
     clip = ckpt.get("obs_clip", 10.0)

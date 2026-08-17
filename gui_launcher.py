@@ -1,10 +1,4 @@
-"""
-gui_launcher.py
-
-Tkinter dashboard for managing RL runs without external web dependencies.
-Runs train.py, evaluate.py, and live_view.py as isolated background processes.
-Reads progress directly from local run logs.
-"""
+"""tkinter dashboard for managing rl runs and background subprocesses"""
 
 from __future__ import annotations
 
@@ -108,15 +102,19 @@ class TrainTab(ttk.Frame):
         form = ttk.Frame(self)
         form.pack(fill="x")
 
-        self.run_name = tk.StringVar(value="ppo_double_pendulum")
-        self.env_id = tk.StringVar(value="InvertedDoublePendulum-v5")
+        self.run_name = tk.StringVar(value="ppo_triple_pendulum")
+        self.env_id = tk.StringVar(value="InvertedTriplePendulum-v0")
         self.total_steps = tk.StringVar(value="1000000")
         self.num_envs = tk.StringVar(value="8")
+        self.healthy_z = tk.StringVar(value="")
 
         self._labeled_entry(form, "Run name", self.run_name, 0)
         self._labeled_entry(form, "Env ID", self.env_id, 1)
         self._labeled_entry(form, "Total steps", self.total_steps, 2)
         self._labeled_entry(form, "Num envs", self.num_envs, 3)
+        self._labeled_entry(form, "Healthy Z", self.healthy_z, 4)
+        ttk.Label(form, text="(blank = env default 1.5)", foreground="#888").grid(
+            row=4, column=2, sticky="w", padx=(6, 0))
 
         btns = ttk.Frame(self)
         btns.pack(fill="x", pady=(8, 4))
@@ -177,6 +175,14 @@ class TrainTab(ttk.Frame):
             messagebox.showerror("Invalid input", "Total steps and num envs must be integers.")
             return
 
+        healthy_z_str = self.healthy_z.get().strip()
+        if healthy_z_str:
+            try:
+                float(healthy_z_str)
+            except ValueError:
+                messagebox.showerror("Invalid input", "Healthy Z must be a number.")
+                return
+
         self.log.clear()
         args = [
             "--run-name", self.run_name.get(),
@@ -184,6 +190,8 @@ class TrainTab(ttk.Frame):
             "--total-steps", str(total_steps),
             "--num-envs", str(num_envs),
         ]
+        if healthy_z_str:
+            args += ["--healthy-z", healthy_z_str]
         self.proc = ManagedProcess("train.py", args, on_exit=self._on_train_exit)
         self.proc.start()
         self.status_var.set("running…")
@@ -282,7 +290,7 @@ class WatchTab(ttk.Frame):
         picker = ttk.Frame(self)
         picker.pack(fill="x")
         ttk.Label(picker, text="Checkpoint (.pth)").pack(side="left")
-        self.ckpt_path = tk.StringVar(value=os.path.join("models", "ppo_double_pendulum.pth"))
+        self.ckpt_path = tk.StringVar(value=os.path.join("models", "ppo_triple_pendulum.pth"))
         ttk.Entry(picker, textvariable=self.ckpt_path, width=48).pack(side="left", padx=6)
         ttk.Button(picker, text="Browse", command=self.browse).pack(side="left")
         ttk.Button(picker, text="Use latest", command=self.use_latest).pack(side="left", padx=4)
@@ -405,7 +413,7 @@ class WatchTab(ttk.Frame):
 
 def main():
     root = tk.Tk()
-    root.title("Double Pendulum PPO Control Panel")
+    root.title("Triple Pendulum PPO Control Panel")
     root.geometry("1000x650")
 
     nb = ttk.Notebook(root)

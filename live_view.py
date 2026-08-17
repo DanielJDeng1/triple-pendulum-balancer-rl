@@ -12,9 +12,11 @@ import os
 import time
 
 import torch
+import numpy as np    
 
 from agent import ActorCritic
 from env_utils import make_render_env, colorize_geoms, load_checkpoint, build_agent, normalize_obs
+import lqr_controller
 
 
 def wait_for_checkpoint(path: str, poll_seconds: float = 1.0) -> None:
@@ -32,8 +34,9 @@ def run(checkpoint_path: str, deterministic: bool, episodes: int) -> None:
     wait_for_checkpoint(checkpoint_path)
 
     ckpt = load_checkpoint(checkpoint_path, device)
-    env_id = ckpt.get("env_id", "InvertedDoublePendulum-v5")
-    env = make_render_env(env_id, render_mode="human")
+    env_id = ckpt.get("env_id", "InvertedTriplePendulum-v0")
+    env_kwargs = ckpt.get("env_kwargs", {}) or {}
+    env = make_render_env(env_id, render_mode="human", env_kwargs=env_kwargs)
     colorize_geoms(env)
 
     agent = build_agent(ckpt, device)
@@ -77,11 +80,14 @@ def run(checkpoint_path: str, deterministic: bool, episodes: int) -> None:
                 
                 with torch.no_grad():
                     if deterministic:
-                        action = agent.actor_mean(obs_t)
+                        residual = agent.actor_mean(obs_t)
                     else:
-                        action, _, _, _ = agent.get_action_and_value(obs_t)
-                        
-                action = torch.clamp(action, act_low, act_high).squeeze(0).cpu().numpy()
+                        residual, _, _, _ = agent.get_action_and_value(obs_t)
+
+                combined = lqr_controller.combine_from_checkpoint(
+                    ckpt, raw_obs[None, :], residual.cpu().numpy()
+                )
+                action = np.clip(combined, act_low.cpu().numpy(), act_high.cpu().numpy())[0]
                 raw_obs, reward, terminated, truncated, _ = env.step(action)
                 total_reward += reward
                 steps += 1
